@@ -334,7 +334,9 @@ final class PRStore {
     }
 
     private func refreshOnWake() async {
+        // Only the wake matters. Dropping the notification, which isn't Sendable, lets Swift 6.0 compile the loop.
         let wakes = NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification)
+            .map { _ in }
         for await _ in wakes {
             // Give the network a moment to come back after sleep.
             try? await Task.sleep(for: .seconds(10))

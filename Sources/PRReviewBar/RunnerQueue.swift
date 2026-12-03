@@ -134,7 +134,7 @@ enum RunnerQueue {
         let results = await withTaskGroup(of: Result<[RunnerJob], Error>.self) { group in
             for (repository, labels) in labelsByRepository {
                 group.addTask {
-                    do { return .success(try await jobs(in: repository, labels: labels)) } catch { return .failure(error) }
+                    do { return .success(try await RunnerQueue.jobs(in: repository, labels: labels)) } catch { return .failure(error) }
                 }
             }
             return await group.reduce(into: []) { $0.append($1) }
