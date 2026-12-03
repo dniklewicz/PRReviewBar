@@ -52,8 +52,10 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        // The form scrolls, and the window can be made taller: a long runner list would push a window sized to
+        // its content past the bottom of the screen.
         .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 360, idealHeight: 560, maxHeight: .infinity)
     }
 }
 

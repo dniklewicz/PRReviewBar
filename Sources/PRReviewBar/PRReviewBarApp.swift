@@ -16,6 +16,9 @@ struct PRReviewBarApp: App {
         Settings {
             SettingsView(store: store)
         }
+        // Settings windows don't resize by default; this one holds a list that can grow long.
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 480, height: 560)
     }
 }
 
