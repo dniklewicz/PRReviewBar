@@ -1,0 +1,21 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app
+        run: ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PRReviewBar.app
+          path: build/PRReviewBar.app

@@ -1,0 +1,17 @@
+# Build output
+.build/
+build/
+
+# Xcode / SwiftPM local state
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+
+# Local tool state
+.claude/
+.DS_Store
+
+# Logs written into the working folder by local tools
+*.log
+logs/

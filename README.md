@@ -1,0 +1,111 @@
+# PRReviewBar
+
+A macOS menu bar app that keeps your GitHub review queue one click away, and opens
+[Claude Code](https://claude.com/claude-code) on any pull request in a Terminal window.
+
+<p align="center">
+  <img src="docs/review-queue.png" width="460" alt="The PRReviewBar panel with the review queue">
+</p>
+
+The menu bar shows how many PRs wait for you. Clicking it opens a panel with three tabs:
+
+- **To review** — open PRs where your review is requested (directly or through a team), grouped by
+  repository, plus PRs you already reviewed where every one of your review threads got a reply.
+  PRs from authors you star are pinned at the top.
+- **My PRs** — your own open PRs with their review decision, CI state, merge conflicts and the number
+  of review threads waiting for your answer.
+- **Runners** *(optional)* — GitHub Actions jobs running on, or waiting for, one or more self-hosted
+  runners, useful when a team shares a few build machines.
+
+<p align="center">
+  <img src="docs/my-prs.png" width="400" alt="The My PRs tab">
+  &nbsp;
+  <img src="docs/runners.png" width="400" alt="The self-hosted runner tab">
+</p>
+
+Each PR row has two buttons:
+
+- **✨ Review with Claude** opens Terminal and runs `claude "/code-review <PR URL>"` (the prompt is configurable).
+- **Terminal** opens an idle Claude Code session that knows which PR it is about and waits for your instructions.
+
+If a clone named like the repository exists in your projects folder, the session starts there.
+
+It also posts notifications when:
+
+- a review is requested from you,
+- all your comments on a PR you reviewed are answered,
+- one of your PRs is approved, gets changes requested, fails its checks, or gets new review threads.
+
+## Requirements
+
+- macOS 14 Sonoma or later
+- Swift 6 toolchain (Xcode 16 or later) to build
+- [GitHub CLI](https://cli.github.com) installed (`brew install gh`) and signed in (`gh auth login`).
+  PRReviewBar talks to GitHub only through `gh`, so it never sees or stores your token.
+- [Claude Code](https://claude.com/claude-code) on your `PATH`, for the Claude buttons (optional)
+
+## Install
+
+```sh
+git clone https://github.com/dniklewicz/PRReviewBar.git
+cd PRReviewBar
+./build.sh --install
+```
+
+This builds `PRReviewBar.app`, copies it to `~/Applications` and launches it. Without `--install`
+the app is left in `build/`. The app is ad-hoc signed for your own machine; it is not notarized.
+
+To start it at login, open the panel, click the gear icon and turn on **Launch at login**.
+
+## Settings
+
+Open the panel, click the gear icon and choose **Settings…** (⌘,).
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Starred authors | GitHub logins, separated by commas or spaces. Their PRs are pinned at the top and marked ⭐ in notifications. | none |
+| Projects folder | Where your clones live. `<folder>/<repository name>` becomes the Claude session's working directory when it exists. | `~` |
+| Review prompt | First prompt of a review session. `{url}` is replaced with the PR URL. | `/code-review {url}` |
+| Self-hosted runners | A list of runners to follow, each a **label** (as `runs-on` names it) and a **scope**: an organization or user account, or a single repository as `owner/repo`. Leave the list empty to hide the tab. | none |
+
+The runner queues are assembled from the active workflow runs of the repositories whose workflows mention
+each label, because listing runners and their jobs needs admin rights. For an organization or user scope
+those repositories are found with GitHub code search and cached for six hours; a repository scope is used
+as is. With one runner the tab is named after its label; with several it is called **Runners** and has a
+section per runner.
+
+## How it works
+
+- Review requests, reviewed PRs and your own PRs come from one GitHub GraphQL query
+  (`gh api graphql`), refreshed every 5 minutes, after the Mac wakes, and on ⌘R. One refresh costs about
+  60 points of the 5,000-point hourly GraphQL budget.
+- The runner queues use the REST API and are refreshed every 2 minutes while they have jobs.
+- Settings and what was already notified are kept in the app's `UserDefaults`. Nothing is sent anywhere
+  except GitHub, through `gh`.
+- Claude sessions are started by writing a short `.command` script to a temporary folder and opening it
+  in Terminal, which needs no Automation permission. The script deletes itself when it runs.
+
+## Development
+
+```sh
+swift build          # debug build
+./build.sh           # release .app in build/
+Scripts/make-icns.sh # regenerate Resources/AppIcon.icns from Scripts/make-icon.swift
+Scripts/screenshots.sh # regenerate the screenshots in docs/
+```
+
+The screenshots show made-up data. Launching the app with `PRREVIEWBAR_DEMO` set fills the panel with it
+instead of your GitHub queue, without touching your settings:
+
+```sh
+open -n --env PRREVIEWBAR_DEMO=toReview build/PRReviewBar.app   # or mine, runner
+```
+
+You can also open `Package.swift` in Xcode. Running the bare executable works, but notifications need the
+app bundle that `build.sh` produces.
+
+Issues and pull requests are welcome.
+
+## License
+
+[MIT](LICENSE)
