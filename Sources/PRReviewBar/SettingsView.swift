@@ -16,6 +16,15 @@ struct SettingsView: View {
             }
 
             Section {
+                TextField("Ignored repositories", text: $store.ignoredRepositoriesText, prompt: Text("owner/repo, owner/another-repo"))
+            } header: {
+                Text("Ignore list")
+            } footer: {
+                Text("Repository names (owner/repo), separated by commas or spaces. PRs from starred authors still appear.")
+                    .settingsFootnote()
+            }
+
+            Section {
                 TextField("Projects folder", text: $store.projectsFolder, prompt: Text("~"))
                 TextField("Review prompt", text: $store.reviewPrompt, prompt: Text(ClaudeLauncher.defaultReviewPrompt))
             } header: {

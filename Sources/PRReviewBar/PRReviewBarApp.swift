@@ -109,20 +109,23 @@ struct PanelView: View {
 
     @ViewBuilder
     private var reviewQueue: some View {
-        if store.pullRequests.isEmpty && store.answeredPullRequests.isEmpty {
+        let visibleAnswered = store.visibleAnsweredPullRequests
+        let priority = store.priorityPullRequests
+        let groups = store.groupedByRepository
+
+        if visibleAnswered.isEmpty && priority.isEmpty && groups.isEmpty {
             EmptyState(text: store.lastUpdated == nil ? "Loading…" : "No PRs waiting for your review 🎉")
         }
 
-        if !store.answeredPullRequests.isEmpty {
+        if !visibleAnswered.isEmpty {
             SectionHeader(
                 title: "All your comments answered",
                 systemImage: "arrowshape.turn.up.left.fill",
                 tint: .green
             )
-            ForEach(store.answeredPullRequests) { PullRequestRow(pr: $0, showsRepository: true) }
+            ForEach(visibleAnswered) { PullRequestRow(pr: $0, showsRepository: true) }
         }
 
-        let priority = store.priorityPullRequests
         if !priority.isEmpty {
             SectionHeader(
                 title: store.priorityAuthors.sorted().map { "@\($0)" }.joined(separator: ", "),
@@ -132,7 +135,7 @@ struct PanelView: View {
             ForEach(priority) { PullRequestRow(pr: $0, showsRepository: true) }
         }
 
-        ForEach(store.groupedByRepository, id: \.repository) { group in
+        ForEach(groups, id: \.repository) { group in
             let isCollapsed = store.collapsedRepositories.contains(group.repository)
             CollapsibleSectionHeader(
                 title: group.repository,
@@ -140,6 +143,8 @@ struct PanelView: View {
                 isCollapsed: isCollapsed
             ) {
                 store.toggleCollapsed(group.repository)
+            } ignore: {
+                store.ignoreRepository(group.repository)
             }
             if !isCollapsed {
                 ForEach(group.pullRequests) { PullRequestRow(pr: $0) }
@@ -303,29 +308,42 @@ private struct CollapsibleSectionHeader: View {
     let count: Int
     let isCollapsed: Bool
     let toggle: () -> Void
+    let ignore: () -> Void
 
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 4) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                    .frame(width: 10)
-                Text(title)
-                Text(verbatim: "\(count)")
-                    .padding(.horizontal, 5)
-                    .background(Capsule().fill(.quaternary))
-                Spacer(minLength: 0)
+        HStack(spacing: 6) {
+            Button(action: toggle) {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                        .frame(width: 10)
+                    Text(title)
+                    Text(verbatim: "\(count)")
+                        .padding(.horizontal, 5)
+                        .background(Capsule().fill(.quaternary))
+                    Spacer(minLength: 0)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isHovered ? .primary : .secondary)
+                .contentShape(Rectangle())
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(isHovered ? .primary : .secondary)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help(isCollapsed ? "Expand" : "Collapse")
+
+            Button(action: ignore) {
+                Image(systemName: "eye.slash")
+                    .font(.caption)
+                    .foregroundStyle(isHovered ? .secondary : .tertiary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Ignore this repository")
         }
-        .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(isCollapsed ? "Expand" : "Collapse")
         .padding(.horizontal, 4)
         .padding(.top, 12)
         .padding(.bottom, 3)
