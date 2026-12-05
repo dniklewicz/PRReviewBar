@@ -70,8 +70,31 @@ final class PRStore {
             priorityAuthorsText
                 .split(whereSeparator: { $0 == "," || $0.isWhitespace })
                 .map { $0.hasPrefix("@") ? String($0.dropFirst()) : String($0) }
+                .map { $0.lowercased() }
                 .filter { !$0.isEmpty }
         )
+    }
+
+    /// Full repository names (`owner/repo`) hidden from the review list unless the author is starred.
+    var ignoredRepositoriesText: String =
+        Demo.isEnabled ? "" : UserDefaults.standard.string(forKey: "ignoredRepositories") ?? "" {
+        didSet { UserDefaults.standard.set(ignoredRepositoriesText, forKey: "ignoredRepositories") }
+    }
+
+    /// Repository names from `ignoredRepositoriesText`, compared case-insensitively.
+    var ignoredRepositories: Set<String> {
+        Set(
+            ignoredRepositoriesText
+                .split(whereSeparator: { $0 == "," || $0.isWhitespace })
+                .map { $0.lowercased() }
+                .filter { !$0.isEmpty }
+        )
+    }
+
+    func ignoreRepository(_ repository: String) {
+        var repositories = ignoredRepositories
+        repositories.insert(repository.lowercased())
+        ignoredRepositoriesText = repositories.sorted().joined(separator: ", ")
     }
 
     /// Folder holding local clones; a clone named like the repository becomes Claude's working directory.
@@ -186,17 +209,31 @@ final class PRStore {
     /// PRs from priority authors, most recent activity first.
     var priorityPullRequests: [PullRequest] {
         pullRequests
-            .filter { priorityAuthors.contains($0.author.login) }
+            .filter { priorityAuthors.contains($0.author.login.lowercased()) }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
     /// Remaining PRs grouped by repository, repos sorted alphabetically, PRs by most recent activity.
     var groupedByRepository: [(repository: String, pullRequests: [PullRequest])] {
         let authors = priorityAuthors
-        let others = pullRequests.filter { !authors.contains($0.author.login) }
+        let ignored = ignoredRepositories
+        let others = pullRequests.filter {
+            !authors.contains($0.author.login.lowercased())
+                && !ignored.contains($0.repository.nameWithOwner.lowercased())
+        }
         return Dictionary(grouping: others, by: \.repository.nameWithOwner)
             .map { ($0.key, $0.value.sorted { $0.updatedAt > $1.updatedAt }) }
             .sorted { $0.repository < $1.repository }
+    }
+
+    /// Answered PRs remain visible when their author is starred, even in an ignored repository.
+    var visibleAnsweredPullRequests: [PullRequest] {
+        let authors = priorityAuthors
+        let ignored = ignoredRepositories
+        return answeredPullRequests.filter {
+            authors.contains($0.author.login.lowercased())
+                || !ignored.contains($0.repository.nameWithOwner.lowercased())
+        }
     }
 
     private init() {
