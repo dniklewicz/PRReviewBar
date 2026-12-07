@@ -226,14 +226,11 @@ final class PRStore {
             .sorted { $0.repository < $1.repository }
     }
 
-    /// Answered PRs remain visible when their author is starred, even in an ignored repository.
-    var visibleAnsweredPullRequests: [PullRequest] {
-        let authors = priorityAuthors
-        let ignored = ignoredRepositories
-        return answeredPullRequests.filter {
-            authors.contains($0.author.login.lowercased())
-                || !ignored.contains($0.repository.nameWithOwner.lowercased())
-        }
+    /// PR count shown for the review queue, matching the repositories and authors currently visible.
+    var visibleReviewQueueCount: Int {
+        priorityPullRequests.count
+            + groupedByRepository.reduce(0) { $0 + $1.pullRequests.count }
+            + answeredPullRequests.count
     }
 
     private init() {
