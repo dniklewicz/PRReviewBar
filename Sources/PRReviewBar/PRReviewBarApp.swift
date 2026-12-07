@@ -26,7 +26,7 @@ private struct MenuBarLabel: View {
     let store: PRStore
 
     var body: some View {
-        let count = store.pullRequests.count + store.answeredPullRequests.count
+        let count = store.visibleReviewQueueCount
         if store.errorMessage != nil && store.lastUpdated == nil {
             Image(systemName: "exclamationmark.triangle")
         } else if count > 0 {
@@ -74,7 +74,7 @@ struct PanelView: View {
 
     private var tabs: some View {
         Picker("", selection: $store.selectedTab) {
-            Text("To review (\(store.pullRequests.count + store.answeredPullRequests.count))").tag(PRStore.Tab.toReview)
+            Text("To review (\(store.visibleReviewQueueCount))").tag(PRStore.Tab.toReview)
             Text("My PRs (\(store.myPullRequests.count))").tag(PRStore.Tab.mine)
             if store.hasRunners {
                 let labels = store.runnerLabels
@@ -109,21 +109,20 @@ struct PanelView: View {
 
     @ViewBuilder
     private var reviewQueue: some View {
-        let visibleAnswered = store.visibleAnsweredPullRequests
         let priority = store.priorityPullRequests
         let groups = store.groupedByRepository
 
-        if visibleAnswered.isEmpty && priority.isEmpty && groups.isEmpty {
+        if store.answeredPullRequests.isEmpty && priority.isEmpty && groups.isEmpty {
             EmptyState(text: store.lastUpdated == nil ? "Loading…" : "No PRs waiting for your review 🎉")
         }
 
-        if !visibleAnswered.isEmpty {
+        if !store.answeredPullRequests.isEmpty {
             SectionHeader(
                 title: "All your comments answered",
                 systemImage: "arrowshape.turn.up.left.fill",
                 tint: .green
             )
-            ForEach(visibleAnswered) { PullRequestRow(pr: $0, showsRepository: true) }
+            ForEach(store.answeredPullRequests) { PullRequestRow(pr: $0, showsRepository: true) }
         }
 
         if !priority.isEmpty {
