@@ -40,6 +40,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// The very first run only records the current state, so existing PRs don't trigger a flood.
     func handleRefresh(_ queue: GitHub.Queue, notify: Bool) {
         let newRequests = newlySeen(queue.reviewRequests, key: Self.seenKey, notify: notify)
+            .filter { !isIgnored($0) }
             .sorted { isPriority($0) && !isPriority($1) }
         if newRequests.count > Self.maxIndividualNotifications {
             postSummary(of: newRequests)
@@ -103,7 +104,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func isPriority(_ pr: PullRequest) -> Bool {
-        PRStore.shared.priorityAuthors.contains(pr.author.login)
+        PRStore.shared.priorityAuthors.contains(pr.author.login.lowercased())
+    }
+
+    /// Ignored repositories suppress review-request alerts unless the author is starred.
+    private func isIgnored(_ pr: PullRequest) -> Bool {
+        let store = PRStore.shared
+        return store.ignoredRepositories.contains(pr.repository.nameWithOwner.lowercased()) && !isPriority(pr)
     }
 
     /// `subtitle` defaults to the PR author.
