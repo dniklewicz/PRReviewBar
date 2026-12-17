@@ -3,6 +3,7 @@ import SwiftUI
 /// Preferences that tie the app to a particular person, team or machine.
 struct SettingsView: View {
     @Bindable var store: PRStore
+    @Bindable private var updater = Updater.shared
 
     var body: some View {
         Form {
@@ -59,6 +60,26 @@ struct SettingsView: View {
                 Text("Shows a tab with the GitHub Actions jobs running on, or waiting for, runners with these labels. The scope is an organization or user account, whose workflow files are searched for the label, or a single repository as owner/repo. Leave the list empty to hide the tab.")
                     .settingsFootnote()
             }
+
+            if updater.canUpdate {
+                Section {
+                    Toggle("Install updates automatically", isOn: $updater.installAutomatically)
+                    LabeledContent("Version \(updater.currentVersion)") {
+                        HStack(spacing: 8) {
+                            updateStatus
+                            Button("Check Now") {
+                                Task { await updater.check() }
+                            }
+                            .disabled(updater.state == .checking || updater.isInstalling)
+                        }
+                    }
+                } header: {
+                    Text("Updates")
+                } footer: {
+                    Text("New versions come from the app's releases on GitHub, downloaded with gh, checked every few hours. Installing one relaunches the app. With automatic installs off, an Update button shows in the panel instead.")
+                        .settingsFootnote()
+                }
+            }
         }
         .formStyle(.grouped)
         // The form scrolls, and the window can be made taller: a long runner list would push a window sized to
@@ -69,6 +90,29 @@ struct SettingsView: View {
 }
 
 private extension SettingsView {
+    @ViewBuilder
+    var updateStatus: some View {
+        switch updater.state {
+        case .idle:
+            EmptyView()
+        case .checking:
+            ProgressView().controlSize(.small)
+        case .upToDate:
+            Text("Up to date").foregroundStyle(.secondary)
+        case .available(let release):
+            Button("Install \(release.version)") {
+                Task { await updater.install() }
+            }
+        case .installing(let release):
+            Text("Installing \(release.version)…").foregroundStyle(.secondary)
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .lineLimit(2)
+                .help(message)
+        }
+    }
+
     /// A binding to one field of a runner, found by id so that removing a row can't leave a binding to a
     /// stale index behind.
     func binding(
