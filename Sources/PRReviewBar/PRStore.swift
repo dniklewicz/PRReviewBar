@@ -10,7 +10,7 @@ final class PRStore {
     private static let refreshInterval: Duration = .seconds(5 * 60)
     /// The runner queue moves faster than review requests, so it is polled more often while it has jobs.
     private static let busyRunnerRefreshInterval: Duration = .seconds(2 * 60)
-    /// How long the repositories found by code search are trusted before searching again.
+    /// How long the repositories found for a runner are trusted before searching again.
     private static let runnerRepositoriesMaxAge: TimeInterval = 6 * 3600
 
     private(set) var pullRequests: [PullRequest] = []
@@ -144,7 +144,7 @@ final class PRStore {
         }
         pendingRunnerRefresh?.cancel()
         pendingRunnerRefresh = Task {
-            // Code search allows only a few requests a minute, so don't search on every keystroke.
+            // Finding the repositories reads every workflow file of an account, so don't do it on every keystroke.
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
             await refreshRunnerJobs()

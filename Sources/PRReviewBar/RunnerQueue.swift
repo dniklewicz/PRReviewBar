@@ -16,7 +16,7 @@ struct RunnerConfiguration: Codable, Hashable, Identifiable, Sendable {
     var searchKey: String { "\(trimmedScope.lowercased()) \(trimmedLabel.lowercased())" }
 }
 
-/// What code search found for a runner, kept between launches.
+/// The repositories found for a runner, kept between launches.
 struct RunnerRepositories: Codable, Sendable {
     var repositories: [String]
     var updated: Date
@@ -61,20 +61,53 @@ enum RunnerQueue {
     /// Run states that can still have jobs waiting for or holding a runner.
     private static let activeRunStatuses: Set<String> = ["queued", "in_progress", "waiting", "pending", "requested"]
 
-    private struct Account: Decodable {
-        /// "User" or "Organization".
-        let type: String
+    private struct WorkflowsResponse: Decodable {
+        struct Payload: Decodable {
+            struct Owner: Decodable {
+                struct Repositories: Decodable {
+                    struct PageInfo: Decodable {
+                        let hasNextPage: Bool
+                        let endCursor: String?
+                    }
+                    struct Repository: Decodable {
+                        struct Tree: Decodable {
+                            struct Entry: Decodable {
+                                struct Blob: Decodable {
+                                    let text: String?
+                                }
+                                let object: Blob?
+                            }
+                            let entries: [Entry]?
+                        }
+                        let nameWithOwner: String
+                        let workflows: Tree?
+                    }
+                    let pageInfo: PageInfo
+                    let nodes: [Repository]
+                }
+                let repositories: Repositories
+            }
+            let repositoryOwner: Owner?
+        }
+        let data: Payload
     }
 
-    private struct SearchResponse: Decodable {
-        struct Item: Decodable {
-            struct Repository: Decodable {
-                let fullName: String
+    /// The account's repositories with the text of their workflow files, a page at a time.
+    private static let workflowsQuery = """
+        query($owner: String!, $after: String) {
+          repositoryOwner(login: $owner) {
+            repositories(first: 50, after: $after, isArchived: false) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                nameWithOwner
+                workflows: object(expression: "HEAD:.github/workflows") {
+                  ... on Tree { entries { object { ... on Blob { text } } } }
+                }
+              }
             }
-            let repository: Repository
+          }
         }
-        let items: [Item]
-    }
+        """
 
     private struct RunsResponse: Decodable {
         struct Run: Decodable {
@@ -113,19 +146,45 @@ enum RunnerQueue {
         return decoder
     }
 
-    /// Repositories whose workflow files mention the label: in `scope` when it is an `owner/repo`, or found with
-    /// code search across the organization or user account `scope`. Code search allows only a few requests a
-    /// minute, so callers cache the result.
+    /// Repositories whose workflow files name the label: in `scope` when it is an `owner/repo`, or across the
+    /// organization or user account `scope`, from its repositories' workflow files on the default branch. Callers
+    /// cache the result, since it reads every repository of the account.
+    ///
+    /// Code search would be one request, but it leaves out most repositories it hasn't indexed, private ones above
+    /// all, so it found one repository of twenty.
     static func discoverRepositories(label: String, scope: String) async throws -> [String] {
         if scope.contains("/") { return [scope] }
 
-        // Code search names organizations and users with different qualifiers.
-        let account = try decoder.decode(Account.self, from: try await GitHub.run(["api", "users/\(scope)"]))
-        let qualifier = account.type == "Organization" ? "org" : "user"
-        let query = "\(label) \(qualifier):\(scope) path:.github/workflows"
-        let data = try await GitHub.run(["api", "-X", "GET", "search/code", "-f", "q=\(query)", "-f", "per_page=100"])
-        let response = try decoder.decode(SearchResponse.self, from: data)
-        return Set(response.items.map(\.repository.fullName)).sorted()
+        let pattern = labelPattern(label)
+        var found: [String] = []
+        var cursor: String?
+        repeat {
+            var arguments = ["api", "graphql", "-f", "query=\(workflowsQuery)", "-f", "owner=\(scope)"]
+            if let cursor { arguments += ["-f", "after=\(cursor)"] }
+            let data = try await GitHub.run(arguments)
+            guard let repositories = try decoder.decode(WorkflowsResponse.self, from: data).data.repositoryOwner?
+                .repositories
+            else { throw GitHubError.commandFailed("No GitHub account named \(scope)") }
+
+            for repository in repositories.nodes {
+                let texts = repository.workflows?.entries?.compactMap(\.object?.text) ?? []
+                if texts.contains(where: { pattern.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }) {
+                    found.append(repository.nameWithOwner)
+                }
+            }
+            cursor = repositories.pageInfo.hasNextPage ? repositories.pageInfo.endCursor : nil
+        } while cursor != nil
+        return found.sorted()
+    }
+
+    /// The label as a YAML value in a workflow: `runs-on: local`, `[self-hosted, local]`, a `- local` list item, or
+    /// quoted anywhere, as in an expression. Not inside other text, so `/usr/local/bin` or "a local server" in a
+    /// step don't count. GitHub matches labels case-insensitively.
+    private static func labelPattern(_ label: String) -> NSRegularExpression {
+        let label = NSRegularExpression.escapedPattern(for: label)
+        let pattern = #"(?:[:\[,]|^\s*-)\s*"# + label + #"\s*(?:$|[,\]#])|["']"# + label + #"["']"#
+        // The label is escaped, so the pattern always compiles.
+        return try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .anchorsMatchLines])
     }
 
     /// Jobs asking for any of the labels, each repository checked for the labels whose workflows it holds.

@@ -70,8 +70,8 @@ Open the panel, click the gear icon and choose **Settings…** (⌘,).
 
 The runner queues are assembled from the active workflow runs of the repositories whose workflows mention
 each label, because listing runners and their jobs needs admin rights. For an organization or user scope
-those repositories are found with GitHub code search and cached for six hours; a repository scope is used
-as is. With one runner the tab is named after its label; with several it is called **Runners** and has a
+those repositories are found by reading the workflow files on the default branch of each of the account's
+repositories you can see, archived ones aside, and cached for six hours; a repository scope is used as is. With one runner the tab is named after its label; with several it is called **Runners** and has a
 section per runner.
 
 ## How it works
