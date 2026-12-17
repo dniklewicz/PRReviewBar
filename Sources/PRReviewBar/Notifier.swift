@@ -33,7 +33,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func setUp() {
         center.delegate = self
         // The completion-handler form: the macOS 15 SDK's center isn't Sendable, so Swift 6.0 refuses the async one.
-        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        // The handler runs on a background queue. Swift 6.0 would make a plain closure here main-actor isolated
+        // and crash at launch when it's called; @Sendable keeps it nonisolated.
+        center.requestAuthorization(options: [.alert, .sound]) { @Sendable _, _ in }
     }
 
     /// Compares against the PRs seen on the previous refresh (persisted across launches).
