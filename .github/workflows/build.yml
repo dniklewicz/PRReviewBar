@@ -10,11 +10,16 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+      - name: Use Xcode 27.3
+        # The image defaults to an older Xcode; 27.3 matches the local toolchain (Swift 6.4).
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.3.app
+          swift --version
       - name: Build the app
-        run: ./build.sh
+        run: ./build.sh --universal
       - uses: actions/upload-artifact@v4
         with:
           name: PRReviewBar.app
