@@ -46,6 +46,20 @@ It also posts notifications when:
 
 ## Install
 
+Download the latest release with `gh`, unpack it into `~/Applications` and open it:
+
+```sh
+gh release download --repo dniklewicz/PRReviewBar --pattern PRReviewBar.zip --dir /tmp --clobber
+ditto -x -k /tmp/PRReviewBar.zip ~/Applications
+open ~/Applications/PRReviewBar.app
+```
+
+The app is ad-hoc signed, not notarized. Downloaded with `gh` it opens normally; a zip downloaded in a
+browser is quarantined, and macOS refuses to open the app until you allow it in System Settings → Privacy &
+Security.
+
+Or build it from source, which needs the Swift toolchain:
+
 ```sh
 git clone https://github.com/dniklewicz/PRReviewBar.git
 cd PRReviewBar
@@ -53,9 +67,16 @@ cd PRReviewBar
 ```
 
 This builds `PRReviewBar.app`, copies it to `~/Applications` and launches it. Without `--install`
-the app is left in `build/`. The app is ad-hoc signed for your own machine; it is not notarized.
+the app is left in `build/`.
 
 To start it at login, open the panel, click the gear icon and turn on **Launch at login**.
+
+### Updates
+
+Every few hours the app looks for a newer release on GitHub, through `gh`. By default it installs it and
+relaunches; with **Install updates automatically** turned off in Settings, an **Update** button shows in
+the panel instead. The update replaces the app where it is, so its folder has to be writable. A build from
+source is updated too once a release with a higher version is out.
 
 ## Settings
 
@@ -103,6 +124,17 @@ open -n --env PRREVIEWBAR_DEMO=toReview build/PRReviewBar.app   # or mine, runne
 
 You can also open `Package.swift` in Xcode. Running the bare executable works, but notifications need the
 app bundle that `build.sh` produces.
+
+### Releasing
+
+Set `CFBundleShortVersionString` in `Info.plist` to the new version, commit, then tag and push:
+
+```sh
+git tag v1.2 && git push origin v1.2
+```
+
+The release workflow checks that the tag matches the version, builds a universal app with
+`./build.sh --universal` and publishes it as `PRReviewBar.zip`, which installed apps pick up.
 
 Issues and pull requests are welcome.
 

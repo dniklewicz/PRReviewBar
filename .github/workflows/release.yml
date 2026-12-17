@@ -1,0 +1,33 @@
+name: Release
+
+# Pushing a tag like v1.2 publishes a release with PRReviewBar.zip, which the app's updater installs.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the app version
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match CFBundleShortVersionString $version in Info.plist"
+            exit 1
+          fi
+
+      - name: Build the app
+        run: ./build.sh --universal
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ditto -c -k --keepParent build/PRReviewBar.app PRReviewBar.zip
+          gh release create "$GITHUB_REF_NAME" PRReviewBar.zip --title "PRReviewBar ${GITHUB_REF_NAME#v}" --generate-notes

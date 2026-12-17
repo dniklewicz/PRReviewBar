@@ -5,6 +5,12 @@ import SwiftUI
 struct PRReviewBarApp: App {
     @State private var store = PRStore.shared
 
+    init() {
+        if !Demo.isEnabled {
+            Updater.shared.start()
+        }
+    }
+
     var body: some Scene {
         MenuBarExtra {
             PanelView(store: store)
@@ -44,6 +50,7 @@ private struct MenuBarLabel: View {
 
 struct PanelView: View {
     @Bindable var store: PRStore
+    private let updater = Updater.shared
     @Environment(\.openSettings) private var openSettings
     @State private var contentHeight: CGFloat = 0
     @State private var panelHeight: CGFloat = 0
@@ -214,6 +221,18 @@ struct PanelView: View {
             }
 
             Spacer()
+
+            if updater.isInstalling {
+                ProgressView().controlSize(.small).help("Installing the update…")
+            } else if let release = updater.availableRelease {
+                Button {
+                    Task { await updater.install() }
+                } label: {
+                    Label("Update", systemImage: "arrow.down.circle.fill")
+                }
+                .foregroundStyle(Color.accentColor)
+                .help("Install PRReviewBar \(release.version) and relaunch")
+            }
 
             Button("Open on GitHub") {
                 NSWorkspace.shared.open(Self.reviewRequestsURL)
