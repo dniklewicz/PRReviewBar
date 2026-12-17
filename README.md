@@ -127,10 +127,11 @@ app bundle that `build.sh` produces.
 
 ### Releasing
 
-Set `CFBundleShortVersionString` in `Info.plist` to the new version, commit, then tag and push:
+Set `CFBundleShortVersionString` in `Info.plist` to the new version, always three parts (`1.2.0`, not `1.2`),
+commit, then tag and push:
 
 ```sh
-git tag v1.2 && git push origin v1.2
+git tag v1.2.0 && git push origin v1.2.0
 ```
 
 The release workflow checks that the tag matches the version, builds a universal app with
