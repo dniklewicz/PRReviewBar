@@ -10,12 +10,21 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+      - name: Use Xcode 27.3
+        # The image defaults to an older Xcode; 27.3 matches the local toolchain (Swift 6.4).
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.3.app
+          swift --version
 
       - name: Check the tag matches the app version
         run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME isn't a three-part version like v1.2.0"
+            exit 1
+          fi
           version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
           if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME doesn't match CFBundleShortVersionString $version in Info.plist"
