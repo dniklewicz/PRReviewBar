@@ -105,7 +105,7 @@ never contacts Forgejo and nothing else changes.
    requests also to **issue**. It needs nothing else.
 2. In PRReviewBar's settings, enter the server's `https://` address and the token.
 3. For pull requests, enter your login on that server. They join the GitHub ones in **To review** and **My PRs**, with
-   the same notifications. Leave the login empty to follow only runners.
+   the same notifications, and each PR is marked with its host's logo. Leave the login empty to follow only runners.
 4. For runners, add one, choose **Forgejo**, and give its label and scope. For an owner scope the app looks at every
    repository of the owner that has Actions turned on.
 
@@ -164,3 +164,7 @@ Issues and pull requests are welcome.
 ## License
 
 [MIT](LICENSE)
+
+The Forgejo logo is by Caesar Schinas, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), shown in one
+color. The GitHub mark comes from [Primer Octicons](https://github.com/primer/octicons) (MIT). Both are used only to
+show which host a pull request is on.

@@ -430,6 +430,10 @@ private struct PullRequestRow: View {
                 .foregroundStyle(primaryStyle)
 
             HStack(spacing: 6) {
+                // With one host there is nothing to tell apart.
+                if PRStore.shared.usesForgejoPullRequests {
+                    HostIcon(host: pr.host)
+                }
                 Text(verbatim: "#\(pr.number)").monospacedDigit()
                 if pr.isDraft {
                     Text("Draft")
