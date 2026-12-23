@@ -20,6 +20,8 @@
     <string>AppIcon</string>
     <key>NSHumanReadableCopyright</key>
     <string>© 2026 Dariusz Niklewicz. MIT License.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>PRReviewBar reads the runner queue from the Forgejo server set in Settings, when it is on your network.</string>
     <key>LSUIElement</key>
     <true/>
 </dict>

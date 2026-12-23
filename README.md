@@ -14,8 +14,8 @@ The menu bar shows how many PRs wait for you. Clicking it opens a panel with thr
   PRs from authors you star are pinned at the top.
 - **My PRs** — your own open PRs with their review decision, CI state, merge conflicts and the number
   of review threads waiting for your answer.
-- **Runners** *(optional)* — GitHub Actions jobs running on, or waiting for, one or more self-hosted
-  runners, useful when a team shares a few build machines.
+- **Runners** *(optional)* — GitHub or Forgejo Actions jobs running on, or waiting for, one or more
+  self-hosted runners, useful when a team shares a few build machines.
 
 <p align="center">
   <img src="docs/my-prs.png" width="400" alt="The My PRs tab">
@@ -88,12 +88,28 @@ Open the panel, click the gear icon and choose **Settings…** (⌘,).
 | Projects folder | Where your clones live. `<folder>/<repository name>` becomes the Claude session's working directory when it exists. | `~` |
 | Review prompt | First prompt of a review session. `{url}` is replaced with the PR URL. | `/code-review {url}` |
 | Self-hosted runners | A list of runners to follow, each a **label** (as `runs-on` names it) and a **scope**: an organization or user account, or a single repository as `owner/repo`. Leave the list empty to hide the tab. | none |
+| Forgejo server, access token | Optional: a Forgejo server whose runners can be followed too. Each runner in the list then gets a choice of GitHub or Forgejo. | none |
 
 The runner queues are assembled from the active workflow runs of the repositories whose workflows mention
 each label, because listing runners and their jobs needs admin rights. For an organization or user scope
 those repositories are found by reading the workflow files on the default branch of each of the account's
 repositories you can see, archived ones aside, and cached for six hours; a repository scope is used as is. With one runner the tab is named after its label; with several it is called **Runners** and has a
 section per runner.
+
+### Forgejo runners
+
+Only the runner queues work with Forgejo; the review queue and your PRs come from GitHub. Without a server set, the
+app never contacts Forgejo and nothing else changes.
+
+1. On the server, create an access token with **read** access to **repository** and nothing else (Settings →
+   Applications).
+2. In PRReviewBar's settings, enter the server's `https://` address and the token.
+3. Add a runner, choose **Forgejo**, and give its label and scope. For an owner scope the app looks at every repository
+   of the owner that has Actions turned on.
+
+The token is kept in your login keychain. Because the app is ad-hoc signed, macOS may ask after an update whether
+PRReviewBar may read it. If the server is on your own network, macOS also asks once for access to the local network.
+Tested with Forgejo 17.
 
 ## How it works
 
@@ -102,7 +118,7 @@ section per runner.
   60 points of the 5,000-point hourly GraphQL budget.
 - The runner queues use the REST API and are refreshed every 2 minutes while they have jobs.
 - Settings and what was already notified are kept in the app's `UserDefaults`. Nothing is sent anywhere
-  except GitHub, through `gh`.
+  except GitHub, through `gh`, and the Forgejo server, if you set one.
 - Claude sessions are started by writing a short `.command` script to a temporary folder and opening it
   in Terminal, which needs no Automation permission. The script deletes itself when it runs.
 
@@ -110,6 +126,7 @@ section per runner.
 
 ```sh
 swift build          # debug build
+swift test           # unit tests
 ./build.sh           # release .app in build/
 Scripts/make-icns.sh # regenerate Resources/AppIcon.icns from Scripts/make-icon.swift
 Scripts/screenshots.sh # regenerate the screenshots in docs/

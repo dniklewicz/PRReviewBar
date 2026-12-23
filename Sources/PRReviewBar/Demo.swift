@@ -158,6 +158,7 @@ enum Demo {
     ) -> RunnerJob {
         let since = Date.now.addingTimeInterval(TimeInterval(-minutesAgo * 60))
         return RunnerJob(
+            host: .github,
             jobID: id,
             label: "mac-mini-m4",
             name: name,

@@ -18,6 +18,8 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_27.3.app
           swift --version
+      - name: Test
+        run: swift test
       - name: Build the app
         run: ./build.sh --universal
       - uses: actions/upload-artifact@v4
