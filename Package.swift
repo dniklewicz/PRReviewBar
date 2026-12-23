@@ -5,6 +5,7 @@ let package = Package(
     name: "PRReviewBar",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "PRReviewBar")
+        .executableTarget(name: "PRReviewBar"),
+        .testTarget(name: "PRReviewBarTests", dependencies: ["PRReviewBar"]),
     ]
 )

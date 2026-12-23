@@ -38,8 +38,14 @@ struct SettingsView: View {
             Section {
                 ForEach(store.runners) { runner in
                     HStack(spacing: 8) {
-                        TextField("Label", text: binding(for: runner.id, \.label), prompt: Text("Runner label"))
-                        TextField("Scope", text: binding(for: runner.id, \.scope), prompt: Text("Owner or owner/repo"))
+                        if store.usesForgejo || runner.host == .forgejo {
+                            Picker("Host", selection: binding(for: runner.id, \.host, default: .github)) {
+                                ForEach([RunnerHost.github, .forgejo], id: \.self) { Text($0.name) }
+                            }
+                            .frame(width: 100)
+                        }
+                        TextField("Label", text: binding(for: runner.id, \.label, default: ""), prompt: Text("Runner label"))
+                        TextField("Scope", text: binding(for: runner.id, \.scope, default: ""), prompt: Text("Owner or owner/repo"))
                         Button {
                             store.runners.removeAll { $0.id == runner.id }
                         } label: {
@@ -52,12 +58,28 @@ struct SettingsView: View {
                 }
                 Button("Add Runner") {
                     // Runners of one team usually share an owner.
-                    store.runners.append(RunnerConfiguration(scope: store.runners.last?.scope ?? ""))
+                    let last = store.runners.last
+                    store.runners.append(RunnerConfiguration(host: last?.host ?? .github, scope: last?.scope ?? ""))
                 }
             } header: {
                 Text("Self-hosted runners")
             } footer: {
-                Text("Shows a tab with the GitHub Actions jobs running on, or waiting for, runners with these labels. The scope is an organization or user account, whose workflow files are searched for the label, or a single repository as owner/repo. Leave the list empty to hide the tab.")
+                Text("Shows a tab with the Actions jobs running on, or waiting for, runners with these labels. The scope is an organization or user account, whose workflow files are searched for the label, or a single repository as owner/repo. Leave the list empty to hide the tab.")
+                    .settingsFootnote()
+            }
+
+            Section {
+                TextField("Server", text: $store.forgejoServer, prompt: Text(verbatim: "https://git.example.com"))
+                if store.usesForgejo {
+                    SecureField("Access token", text: Binding(
+                        get: { store.forgejoToken },
+                        set: { store.setForgejoToken($0) }
+                    ))
+                }
+            } header: {
+                Text("Forgejo (optional)")
+            } footer: {
+                Text("Set a server to follow its runners too: each runner above then gets a choice of GitHub or Forgejo. The token needs read access to repositories, nothing more, and is kept in your keychain.")
                     .settingsFootnote()
             }
 
@@ -115,13 +137,14 @@ private extension SettingsView {
 
     /// A binding to one field of a runner, found by id so that removing a row can't leave a binding to a
     /// stale index behind.
-    func binding(
+    func binding<Value: Sendable>(
         for id: RunnerConfiguration.ID,
-        _ field: WritableKeyPath<RunnerConfiguration, String> & Sendable
-    ) -> Binding<String> {
+        _ field: WritableKeyPath<RunnerConfiguration, Value> & Sendable,
+        default defaultValue: Value
+    ) -> Binding<Value> {
         let store = store
         return Binding(
-            get: { store.runners.first { $0.id == id }?[keyPath: field] ?? "" },
+            get: { store.runners.first { $0.id == id }?[keyPath: field] ?? defaultValue },
             set: { value in
                 guard let index = store.runners.firstIndex(where: { $0.id == id }) else { return }
                 store.runners[index][keyPath: field] = value

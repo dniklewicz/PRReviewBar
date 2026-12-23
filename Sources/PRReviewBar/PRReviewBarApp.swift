@@ -84,8 +84,8 @@ struct PanelView: View {
             Text("To review (\(store.visibleReviewQueueCount))").tag(PRStore.Tab.toReview)
             Text("My PRs (\(store.myPullRequests.count))").tag(PRStore.Tab.mine)
             if store.hasRunners {
-                let labels = store.runnerLabels
-                let title = labels.count == 1 ? labels[0] : "Runners"
+                let groups = store.runnerGroups
+                let title = groups.count == 1 ? groups[0].label : "Runners"
                 Text(verbatim: "\(title) (\(store.runnerJobs.count))").tag(PRStore.Tab.runner)
             }
         }
@@ -170,22 +170,22 @@ struct PanelView: View {
 
     @ViewBuilder
     private var runnerQueue: some View {
-        let labels = store.runnerLabels
+        let groups = store.runnerGroups
 
         if store.runnerLastUpdated == nil && store.runnerJobs.isEmpty {
             EmptyState(text: "Loading…")
-        } else if labels.count == 1 {
+        } else if groups.count == 1 {
             if store.runnerJobs.isEmpty {
-                EmptyState(text: "\(labels[0]) is idle")
+                EmptyState(text: "\(groups[0].label) is idle")
             }
             RunnerJobList(jobs: store.runnerJobs, viewer: store.viewer, showsStatusHeaders: true)
         } else if store.runnerJobs.isEmpty {
             EmptyState(text: "All runners are idle")
         } else {
             // One section per runner; a running job is told apart from a queued one by its icon.
-            ForEach(labels, id: \.self) { label in
-                let jobs = store.runnerJobs.filter { $0.label == label }
-                SectionHeader(title: label, systemImage: "desktopcomputer")
+            ForEach(groups, id: \.self) { group in
+                let jobs = store.runnerJobs.filter { $0.group == group }
+                SectionHeader(title: store.title(of: group), systemImage: "desktopcomputer")
                 if jobs.isEmpty {
                     Text("Idle")
                         .font(.caption)
@@ -500,14 +500,19 @@ private struct RunnerJobList: View {
         if showsStatusHeaders && !running.isEmpty {
             SectionHeader(title: "Running", systemImage: "play.circle.fill", tint: .green)
         }
-        ForEach(running) { RunnerJobRow(job: $0, isOwn: $0.actor == viewer) }
+        ForEach(running) { RunnerJobRow(job: $0, isOwn: isOwn($0)) }
 
         if showsStatusHeaders && !queued.isEmpty {
             SectionHeader(title: "Queued", systemImage: "hourglass", tint: .orange)
         }
         ForEach(Array(queued.enumerated()), id: \.element.id) { index, job in
-            RunnerJobRow(job: job, position: index + 1, isOwn: job.actor == viewer)
+            RunnerJobRow(job: job, position: index + 1, isOwn: isOwn(job))
         }
+    }
+
+    /// `viewer` is a GitHub login; the same name on Forgejo may be somebody else.
+    private func isOwn(_ job: RunnerJob) -> Bool {
+        job.host == .github && job.actor == viewer
     }
 }
 

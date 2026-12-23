@@ -117,13 +117,41 @@ final class PRStore {
         }
     }
 
-    /// Runners with both a label and a scope.
-    var activeRunners: [RunnerConfiguration] { runners.filter(\.isComplete) }
+    /// Address of a Forgejo server whose runners can be followed too. Empty when Forgejo isn't used.
+    var forgejoServer: String = Demo.isEnabled ? "" : UserDefaults.standard.string(forKey: "forgejoServer") ?? "" {
+        didSet {
+            UserDefaults.standard.set(forgejoServer, forKey: "forgejoServer")
+            runnersChanged()
+        }
+    }
 
-    /// Labels of `activeRunners`, once each, in their order.
-    var runnerLabels: [String] {
-        var seen = Set<String>()
-        return activeRunners.map(\.trimmedLabel).filter { seen.insert($0).inserted }
+    var usesForgejo: Bool { !forgejoServer.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private(set) var forgejoToken = ""
+
+    func setForgejoToken(_ token: String) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard token != forgejoToken else { return }
+        forgejoToken = token
+        let saved = ForgejoToken.save(token)
+        runnersChanged()
+        if !saved { runnerErrorMessage = "Couldn't save the Forgejo token in the keychain" }
+    }
+
+    /// Runners with both a label and a scope, on a host that is set up.
+    var activeRunners: [RunnerConfiguration] {
+        runners.filter { $0.isComplete && ($0.host == .github || usesForgejo) }
+    }
+
+    /// The queues of `activeRunners`, once each, in their order.
+    var runnerGroups: [RunnerGroup] {
+        var seen = Set<RunnerGroup>()
+        return activeRunners.map(\.group).filter { seen.insert($0).inserted }
+    }
+
+    /// The group's label, with the host when both hosts have a runner with that label.
+    func title(of group: RunnerGroup) -> String {
+        runnerGroups.count { $0.label == group.label } > 1 ? "\(group.label) (\(group.host.name))" : group.label
     }
 
     var hasRunners: Bool { !activeRunners.isEmpty }
@@ -133,10 +161,10 @@ final class PRStore {
     /// Drops what belongs to runners no longer set and, once typing has paused, looks up the new ones.
     private func runnersChanged() {
         let active = activeRunners
-        let keys = Set(active.map(\.searchKey))
+        let keys = Set(active.map(repositoryCacheKey))
         runnerRepositoryCache = runnerRepositoryCache.filter { keys.contains($0.key) }
-        let labels = Set(active.map(\.trimmedLabel))
-        runnerJobs.removeAll { !labels.contains($0.label) }
+        let groups = Set(active.map(\.group))
+        runnerJobs.removeAll { !groups.contains($0.group) }
         runnerErrorMessage = nil
         if active.isEmpty {
             runnerLastUpdated = nil
@@ -253,7 +281,13 @@ final class PRStore {
         }
         Notifier.shared.setUp()
         Task { await pollForever() }
-        Task { await pollRunnerForever() }
+        Task {
+            // Only for those who use Forgejo: reading the keychain may ask for permission.
+            if usesForgejo, let token = await Task.detached(operation: { ForgejoToken.read() }).value {
+                forgejoToken = token
+            }
+            await pollRunnerForever()
+        }
         Task { await refreshOnWake() }
     }
 
@@ -299,13 +333,51 @@ final class PRStore {
 
     private func loadRunnerJobs() async {
         let configurations = activeRunners
+        let connection = [forgejoServer, forgejoToken]
+        // Side by side, and one host's failure leaves the other's queue alone.
+        async let fromGitHub = loadRunnerJobs(from: .github, for: configurations)
+        async let fromForgejo = loadRunnerJobs(from: .forgejo, for: configurations)
+        let (github, forgejo) = await (fromGitHub, fromForgejo)
+
+        // The settings changed while the requests were out, so the answer may be about other runners.
+        guard configurations == activeRunners, connection == [forgejoServer, forgejoToken] else {
+            runnerRefreshRequested = true
+            return
+        }
+        if github.jobs != nil || forgejo.jobs != nil {
+            runnerJobs = RunnerQueue.sorted(
+                (github.jobs ?? runnerJobs.filter { $0.host == .github })
+                    + (forgejo.jobs ?? runnerJobs.filter { $0.host == .forgejo })
+            )
+            runnerLastUpdated = .now
+        }
+        let problems = github.problems + forgejo.problems
+        runnerErrorMessage = problems.isEmpty ? nil : problems.joined(separator: "\n")
+    }
+
+    /// The host's jobs, nil when it has no runners set or couldn't be asked, and what went wrong.
+    private func loadRunnerJobs(
+        from host: RunnerHost, for configurations: [RunnerConfiguration]
+    ) async -> (jobs: [RunnerJob]?, problems: [String]) {
+        let configurations = configurations.filter { $0.host == host }
+        guard !configurations.isEmpty else { return (nil, []) }
+
+        let forgejo: Forgejo?
+        do {
+            forgejo = host == .forgejo ? try Forgejo(address: forgejoServer, token: forgejoToken) : nil
+        } catch {
+            return (nil, [error.localizedDescription])
+        }
+
         var problems: [String] = []
         var labelsByRepository: [String: Set<String>] = [:]
         for runner in configurations {
             do {
-                let repositories = try await repositories(for: runner)
+                let repositories = try await repositories(for: runner, forgejo: forgejo)
                 if repositories.isEmpty {
-                    problems.append("No workflows in \(runner.trimmedScope) mention the runner label \"\(runner.trimmedLabel)\"")
+                    problems.append(host == .forgejo
+                        ? "Forgejo: no repositories with Actions in \(runner.trimmedScope)"
+                        : "No workflows in \(runner.trimmedScope) mention the runner label \"\(runner.trimmedLabel)\"")
                 }
                 for repository in repositories {
                     labelsByRepository[repository, default: []].insert(runner.trimmedLabel)
@@ -315,36 +387,38 @@ final class PRStore {
             }
         }
 
-        var jobs: [RunnerJob]? = []
-        if !labelsByRepository.isEmpty {
-            do {
-                jobs = try await RunnerQueue.fetch(labelsByRepository: labelsByRepository)
-            } catch {
-                jobs = nil
-                problems.append(error.localizedDescription)
-            }
+        guard !labelsByRepository.isEmpty else { return ([], problems) }
+        do {
+            let jobs = try await RunnerQueue.fetch(
+                labelsByRepository: labelsByRepository, jobs: forgejo.map { $0.jobs } ?? RunnerQueue.jobs
+            )
+            return (jobs, problems)
+        } catch let error as URLError {
+            return (nil, problems + ["\(host.name): \(error.localizedDescription)"])
+        } catch {
+            return (nil, problems + [error.localizedDescription])
         }
+    }
 
-        // The settings changed while the requests were out, so the answer may be about other runners.
-        guard configurations == activeRunners else {
-            runnerRefreshRequested = true
-            return
+    private func repositoryCacheKey(_ runner: RunnerConfiguration) -> String {
+        switch runner.host {
+        case .github: runner.searchKey
+        case .forgejo: "forgejo \(forgejoServer.lowercased()) \(runner.trimmedScope.lowercased())"
         }
-        if let jobs {
-            runnerJobs = jobs
-            runnerLastUpdated = .now
-        }
-        runnerErrorMessage = problems.isEmpty ? nil : problems.joined(separator: "\n")
     }
 
     /// Keeps the cached list when the lookup fails: the queue still works with a slightly old list.
-    private func repositories(for runner: RunnerConfiguration) async throws -> [String] {
-        let key = runner.searchKey
+    private func repositories(for runner: RunnerConfiguration, forgejo: Forgejo?) async throws -> [String] {
+        let key = repositoryCacheKey(runner)
         if let cached = runnerRepositoryCache[key], Date.now.timeIntervalSince(cached.updated) < Self.runnerRepositoriesMaxAge {
             return cached.repositories
         }
         do {
-            let found = try await RunnerQueue.discoverRepositories(label: runner.trimmedLabel, scope: runner.trimmedScope)
+            let found = if let forgejo {
+                try await forgejo.discoverRepositories(scope: runner.trimmedScope)
+            } else {
+                try await RunnerQueue.discoverRepositories(label: runner.trimmedLabel, scope: runner.trimmedScope)
+            }
             runnerRepositoryCache[key] = RunnerRepositories(repositories: found, updated: .now)
             return found
         } catch {

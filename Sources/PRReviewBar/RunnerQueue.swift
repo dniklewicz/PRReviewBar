@@ -1,8 +1,27 @@
 import Foundation
 
+/// Where a runner takes its jobs from.
+enum RunnerHost: String, Codable, Sendable {
+    case github, forgejo
+
+    var name: String {
+        switch self {
+        case .github: "GitHub"
+        case .forgejo: "Forgejo"
+        }
+    }
+}
+
+/// The runners with one label on one host; the panel shows a queue for each.
+struct RunnerGroup: Hashable, Sendable {
+    let host: RunnerHost
+    let label: String
+}
+
 /// A self-hosted runner to follow, as set in Settings.
 struct RunnerConfiguration: Codable, Hashable, Identifiable, Sendable {
     var id = UUID()
+    var host = RunnerHost.github
     /// A label the runner has, as `runs-on` names it in workflows.
     var label = ""
     /// Where the workflows using the runner live: an organization or user account, whose workflow files are
@@ -12,8 +31,20 @@ struct RunnerConfiguration: Codable, Hashable, Identifiable, Sendable {
     var trimmedLabel: String { label.trimmingCharacters(in: .whitespaces) }
     var trimmedScope: String { scope.trimmingCharacters(in: .whitespaces) }
     var isComplete: Bool { !trimmedLabel.isEmpty && !trimmedScope.isEmpty }
-    /// Names the lookup behind the runner; editing the label or scope gives a new one.
+    var group: RunnerGroup { RunnerGroup(host: host, label: trimmedLabel) }
+    /// Names the lookup behind a GitHub runner; editing the label or scope gives a new one.
     var searchKey: String { "\(trimmedScope.lowercased()) \(trimmedLabel.lowercased())" }
+}
+
+extension RunnerConfiguration {
+    /// Settings saved before Forgejo was supported have no host.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        host = try container.decodeIfPresent(RunnerHost.self, forKey: .host) ?? .github
+        label = try container.decode(String.self, forKey: .label)
+        scope = try container.decode(String.self, forKey: .scope)
+    }
 }
 
 /// The repositories found for a runner, kept between launches.
@@ -22,14 +53,15 @@ struct RunnerRepositories: Codable, Sendable {
     var updated: Date
 }
 
-/// A GitHub Actions job waiting for, or running on, a self-hosted runner.
+/// A GitHub or Forgejo Actions job waiting for, or running on, a self-hosted runner.
 struct RunnerJob: Identifiable, Hashable, Sendable {
     enum Status: Sendable {
         case queued, running
     }
 
     /// A job can need more than one followed label, so the label is part of its identity.
-    var id: String { "\(label)/\(jobID)" }
+    var id: String { "\(host.rawValue)/\(label)/\(jobID)" }
+    let host: RunnerHost
     let jobID: Int
     /// The followed runner label (as set in Settings) this job asks for.
     let label: String
@@ -47,6 +79,7 @@ struct RunnerJob: Identifiable, Hashable, Sendable {
     let createdAt: Date
     let startedAt: Date?
 
+    var group: RunnerGroup { RunnerGroup(host: host, label: label) }
     var repositoryName: String { repository.split(separator: "/").last.map(String.init) ?? repository }
 
     /// When the job started waiting, or started running.
@@ -187,16 +220,25 @@ enum RunnerQueue {
         return try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .anchorsMatchLines])
     }
 
-    /// Jobs asking for any of the labels, each repository checked for the labels whose workflows it holds.
-    /// Running jobs first (longest running on top), then queued jobs in the order they were queued.
-    static func fetch(labelsByRepository: [String: Set<String>]) async throws -> [RunnerJob] {
-        let results = await withTaskGroup(of: Result<[RunnerJob], Error>.self) { group in
+    /// Jobs asking for any of the labels, each repository checked (with `jobs`) for the labels it may use.
+    static func fetch(
+        labelsByRepository: [String: Set<String>],
+        jobs: @escaping @Sendable (_ repository: String, _ labels: Set<String>) async throws -> [RunnerJob]
+    ) async throws -> [RunnerJob] {
+        let results = try await withThrowingTaskGroup(of: Result<[RunnerJob], Error>.self) { group in
             for (repository, labels) in labelsByRepository {
                 group.addTask {
-                    do { return .success(try await RunnerQueue.jobs(in: repository, labels: labels)) } catch { return .failure(error) }
+                    do {
+                        return .success(try await jobs(repository, labels))
+                    } catch let error as URLError {
+                        // The server can't be reached, so don't wait for every repository to time out.
+                        throw error
+                    } catch {
+                        return .failure(error)
+                    }
                 }
             }
-            return await group.reduce(into: []) { $0.append($1) }
+            return try await group.reduce(into: []) { $0.append($1) }
         }
 
         // One inaccessible repository shouldn't hide the rest of the queue; fail only when every request failed.
@@ -213,14 +255,19 @@ enum RunnerQueue {
             }
         }
         if !anySucceeded, let firstError { throw firstError }
+        return jobs
+    }
 
-        return jobs.sorted { lhs, rhs in
+    /// Running jobs first (longest running on top), then queued jobs in the order they were queued.
+    static func sorted(_ jobs: [RunnerJob]) -> [RunnerJob] {
+        jobs.sorted { lhs, rhs in
             if lhs.status != rhs.status { return lhs.status == .running }
             return lhs.since < rhs.since
         }
     }
 
-    private static func jobs(in repository: String, labels: Set<String>) async throws -> [RunnerJob] {
+    /// The jobs of a GitHub repository.
+    @Sendable static func jobs(in repository: String, labels: Set<String>) async throws -> [RunnerJob] {
         // The newest runs come first; active ones are recent, so one page covers them.
         let runsData = try await GitHub.run(["api", "repos/\(repository)/actions/runs?per_page=30"])
         let runs = try decoder.decode(RunsResponse.self, from: runsData).workflowRuns
@@ -243,6 +290,7 @@ enum RunnerQueue {
                             job.labels.contains { $0.caseInsensitiveCompare(label) == .orderedSame }
                         }
                         return matching.map { label in RunnerJob(
+                            host: .github,
                             jobID: job.id,
                             label: label,
                             name: job.name,
