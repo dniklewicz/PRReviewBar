@@ -35,6 +35,9 @@ struct PullRequest: Identifiable, Hashable, Sendable {
     let approvers: [String]
     /// Logins whose latest review requests changes.
     let changeRequesters: [String]
+    var host = ForgeHost.github
+    /// How to get the PR's commits, for a host `gh` can't read. Added to what Claude is told.
+    var checkoutHint: String?
 
     enum ReviewDecision: Sendable {
         case approved, changesRequested, reviewRequired
@@ -49,6 +52,18 @@ struct PullRequest: Identifiable, Hashable, Sendable {
     /// The user left review threads and every one of them got a reply.
     var allMyThreadsAnswered: Bool { myThreadsCount > 0 && answeredThreadsCount == myThreadsCount }
 
+    /// Compact time since last activity, e.g. "5m", "3h", "2d".
+    var age: String {
+        let seconds = Int(Date.now.timeIntervalSince(updatedAt))
+        switch seconds {
+        case ..<3600: return "\(max(seconds / 60, 1))m"
+        case ..<86_400: return "\(seconds / 3600)h"
+        default: return "\(seconds / 86_400)d"
+        }
+    }
+}
+
+extension PullRequest {
     init(node: GitHub.Node, viewer: String) {
         number = node.number
         title = node.title
@@ -86,16 +101,6 @@ struct PullRequest: Identifiable, Hashable, Sendable {
         }
         approvers = reviewers("APPROVED")
         changeRequesters = reviewers("CHANGES_REQUESTED")
-    }
-
-    /// Compact time since last activity, e.g. "5m", "3h", "2d".
-    var age: String {
-        let seconds = Int(Date.now.timeIntervalSince(updatedAt))
-        switch seconds {
-        case ..<3600: return "\(max(seconds / 60, 1))m"
-        case ..<86_400: return "\(seconds / 3600)h"
-        default: return "\(seconds / 86_400)d"
-        }
     }
 }
 
@@ -229,6 +234,8 @@ enum GitHub {
         /// The user's login.
         var viewer = ""
     }
+
+    static let reviewRequestsURL = URL(string: "https://github.com/pulls/review-requested")!
 
     static func fetchQueue() async throws -> Queue {
         let data = try await run(["api", "graphql", "-f", "query=\(query)"])

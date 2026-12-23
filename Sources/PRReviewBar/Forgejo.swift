@@ -15,7 +15,7 @@ enum ForgejoError: LocalizedError {
     }
 }
 
-/// The Actions queue of a Forgejo server, read through its REST API.
+/// Pull requests and the Actions queue of a Forgejo server, read through its REST API.
 ///
 /// As on GitHub, listing runners needs admin rights, so the queue is put together from the repositories' active runs.
 struct Forgejo: Sendable {
@@ -94,7 +94,11 @@ struct Forgejo: Sendable {
         var found: [String] = []
         var page = 1
         while true {
-            let response: SearchResponse = try await get("repos/search", [("limit", "\(pageSize)"), ("page", "\(page)")])
+            // "owner/" searches by the owner's name, which a public server with thousands of repositories needs. It
+            // can match more than that one owner.
+            let response: SearchResponse = try await get(
+                "repos/search", [("q", "\(scope)/"), ("limit", "\(pageSize)"), ("page", "\(page)")]
+            )
             found += response.data
                 .filter { $0.hasActions == true && $0.archived != true }
                 .map(\.fullName)
@@ -160,6 +164,193 @@ struct Forgejo: Sendable {
         }
         return result
     }
+
+    // MARK: Pull requests
+
+    /// Where the server lists the pull requests waiting for the user's review.
+    var reviewRequestsURL: URL {
+        server.appending(path: "pulls").appending(queryItems: [URLQueryItem(name: "type", value: "review_requested")])
+    }
+
+    private struct User: Decodable {
+        let login: String
+    }
+
+    private struct FoundPullRequest: Decodable, Hashable {
+        struct Repository: Decodable, Hashable {
+            let fullName: String
+        }
+        let number: Int
+        let repository: Repository
+    }
+
+    private struct Pull: Decodable {
+        struct Head: Decodable {
+            let sha: String
+        }
+        struct Base: Decodable {
+            struct Repository: Decodable {
+                let sshUrl: String?
+            }
+            let ref: String
+            let repo: Repository?
+        }
+        let title: String
+        let htmlUrl: URL
+        let draft: Bool?
+        let mergeable: Bool?
+        let updatedAt: Date
+        let user: User?
+        let comments: Int?
+        let reviewComments: Int?
+        let head: Head
+        let base: Base
+    }
+
+    private struct Review: Decodable {
+        let id: Int
+        let state: String
+        let user: User?
+        let commentsCount: Int?
+        let dismissed: Bool?
+    }
+
+    private struct ReviewComment: Decodable {
+        let id: Int
+        let path: String
+        let position: Int?
+        let originalPosition: Int?
+        let user: User?
+        /// Set once the thread is resolved.
+        let resolver: User?
+    }
+
+    private struct CombinedStatus: Decodable {
+        let state: String
+    }
+
+    /// The same lists as `GitHub.fetchQueue()`. `login` is the token's owner: asking the server for it would need
+    /// one more permission.
+    func fetchQueue(login: String) async throws -> GitHub.Queue {
+        async let requestedPulls = search("review_requested")
+        async let reviewedPulls = search("reviewed")
+        async let ownPulls = search("created")
+        let (requested, reviewed, own) = try await (requestedPulls, reviewedPulls, ownPulls)
+
+        let pulls = try await withThrowingTaskGroup(of: (FoundPullRequest, PullRequest).self) { group in
+            for found in Set(requested + reviewed + own) {
+                group.addTask { (found, try await pullRequest(found, login: login)) }
+            }
+            return try await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
+        }
+        func newestFirst(_ found: [FoundPullRequest]) -> [PullRequest] {
+            found.compactMap { pulls[$0] }.sorted { $0.updatedAt > $1.updatedAt }
+        }
+        let ownSet = Set(own)
+        let requests = newestFirst(requested).filter { !$0.isDraft }
+        let requestedURLs = Set(requests.map(\.url))
+        return GitHub.Queue(
+            reviewRequests: requests,
+            answered: newestFirst(reviewed.filter { !ownSet.contains($0) })
+                .filter { $0.allMyThreadsAnswered && !requestedURLs.contains($0.url) },
+            mine: newestFirst(own),
+            viewer: login
+        )
+    }
+
+    /// Open pull requests the token's owner is related to in the given way.
+    private func search(_ relation: String) async throws -> [FoundPullRequest] {
+        try await get("repos/issues/search", [
+            ("type", "pulls"), ("state", "open"), (relation, "true"), ("limit", "50"), ("page", "1"),
+        ])
+    }
+
+    private func pullRequest(_ found: FoundPullRequest, login: String) async throws -> PullRequest {
+        let repository = found.repository.fullName
+        let path = "repos/\(repository)/pulls/\(found.number)"
+        async let pullRequest: Pull = get(path)
+        async let allReviews: [Review] = get("\(path)/reviews", [("limit", "50"), ("page", "1")])
+        let (pull, reviews) = try await (pullRequest, allReviews)
+
+        async let combined: CombinedStatus = get("repos/\(repository)/commits/\(pull.head.sha)/status")
+        let threads = try await threads(in: reviews.filter { ($0.commentsCount ?? 0) > 0 }, of: path)
+        let status = try await combined
+
+        func isMe(_ user: User?) -> Bool { user?.login.caseInsensitiveCompare(login) == .orderedSame }
+        let mine = threads.filter { isMe($0.first?.user) }
+
+        // Each reviewer's latest verdict; a plain comment doesn't replace it. Requests are in the list of reviews too:
+        // the pull request's own requested_reviewers also names those who have already reviewed. A team has no user.
+        var verdicts: [String: String] = [:]
+        var requested: Set<String> = []
+        for review in reviews.sorted(by: { $0.id < $1.id }) where review.dismissed != true {
+            let login = review.user?.login ?? ""
+            switch review.state {
+            case "REQUEST_REVIEW": requested.insert(login)
+            case "APPROVED", "REQUEST_CHANGES":
+                requested.remove(login)
+                verdicts[login] = review.state
+            default: break
+            }
+        }
+        func reviewers(_ state: String) -> [String] { verdicts.filter { $0.value == state }.keys.sorted() }
+        let approvers = reviewers("APPROVED")
+        let changeRequesters = reviewers("REQUEST_CHANGES")
+
+        let checks: PullRequest.CheckState? = switch status.state {
+        case "success", "warning", "skipped": .success
+        case "failure", "error": .failure
+        case "pending": .pending
+        default: nil  // empty without any status
+        }
+
+        return PullRequest(
+            number: found.number,
+            title: pull.title,
+            url: pull.htmlUrl,
+            isDraft: pull.draft ?? false,
+            updatedAt: pull.updatedAt,
+            repository: .init(nameWithOwner: repository),
+            author: .init(login: pull.user?.login ?? "ghost"),
+            commentsCount: (pull.comments ?? 0) + (pull.reviewComments ?? 0),
+            myThreadsCount: mine.count,
+            answeredThreadsCount: mine.count { !isMe($0.last?.user) },
+            threadsAwaitingReplyCount: threads.count { !isMe($0.last?.user) },
+            reviewDecision: !changeRequesters.isEmpty ? .changesRequested
+                : !requested.isEmpty ? .reviewRequired
+                : !approvers.isEmpty ? .approved : nil,
+            checks: checks,
+            // Forgejo also calls a draft unmergeable, whether or not it conflicts.
+            hasConflicts: pull.mergeable == false && pull.draft != true,
+            approvers: approvers,
+            changeRequesters: changeRequesters,
+            host: .forgejo,
+            checkoutHint: "This pull request is on a Forgejo server, which gh can't read. Get its commits with "
+                + "`git fetch \(pull.base.repo?.sshUrl ?? "origin") refs/pull/\(found.number)/head` and compare them with "
+                + "the \(pull.base.ref) branch of the same repository."
+        )
+    }
+
+    /// Unresolved review threads, comments oldest first. A reply belongs to the review it answers, so a thread is the
+    /// review's comments on one line.
+    private func threads(in reviews: [Review], of path: String) async throws -> [[ReviewComment]] {
+        try await withThrowingTaskGroup(of: [[ReviewComment]].self) { group in
+            for review in reviews {
+                group.addTask {
+                    let comments: [ReviewComment] = try await get("\(path)/reviews/\(review.id)/comments")
+                    return Dictionary(grouping: comments) {
+                        "\($0.path):\($0.position ?? 0):\($0.originalPosition ?? 0)"
+                    }
+                    .values
+                    .filter { thread in !thread.contains { $0.resolver != nil } }
+                    .map { $0.sorted { $0.id < $1.id } }
+                }
+            }
+            return try await group.reduce(into: []) { $0 += $1 }
+        }
+    }
+
+    // MARK: Requests
 
     private func get<Value: Decodable>(_ path: String, _ query: [(String, String)] = []) async throws -> Value {
         var url = server.appending(path: "api/v1/\(path)")
