@@ -30,19 +30,20 @@ enum ClaudeLauncher {
     static func start(_ mode: Mode, for pr: PullRequest) {
         let directory = localClone(of: pr.repository) ?? existingProjectsRoot
         let label = "\(pr.repository.name)#\(pr.number)"
+        let hint = pr.checkoutHint.map { " \($0)" } ?? ""
         let titlePrefix: String
         let arguments: String
         switch mode {
         case .review:
             let template = PRStore.shared.reviewPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             let prompt = (template.isEmpty ? defaultReviewPrompt : template)
-                .replacingOccurrences(of: "{url}", with: pr.url.absoluteString)
+                .replacingOccurrences(of: "{url}", with: pr.url.absoluteString) + hint
             titlePrefix = "Review"
             arguments = shellQuoted(prompt)
         case .session:
             let context = sessionContextTemplate
                 .replacingOccurrences(of: "{url}", with: pr.url.absoluteString)
-                .replacingOccurrences(of: "{title}", with: pr.title)
+                .replacingOccurrences(of: "{title}", with: pr.title) + hint
             titlePrefix = "PR"
             arguments = "--name \(shellQuoted(label)) --append-system-prompt \(shellQuoted(context))"
         }

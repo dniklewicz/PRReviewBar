@@ -1,7 +1,7 @@
 import Foundation
 
-/// Where a runner takes its jobs from.
-enum RunnerHost: String, Codable, Sendable {
+/// Where pull requests and runner jobs come from.
+enum ForgeHost: String, Codable, Sendable {
     case github, forgejo
 
     var name: String {
@@ -14,14 +14,14 @@ enum RunnerHost: String, Codable, Sendable {
 
 /// The runners with one label on one host; the panel shows a queue for each.
 struct RunnerGroup: Hashable, Sendable {
-    let host: RunnerHost
+    let host: ForgeHost
     let label: String
 }
 
 /// A self-hosted runner to follow, as set in Settings.
 struct RunnerConfiguration: Codable, Hashable, Identifiable, Sendable {
     var id = UUID()
-    var host = RunnerHost.github
+    var host = ForgeHost.github
     /// A label the runner has, as `runs-on` names it in workflows.
     var label = ""
     /// Where the workflows using the runner live: an organization or user account, whose workflow files are
@@ -41,7 +41,7 @@ extension RunnerConfiguration {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
-        host = try container.decodeIfPresent(RunnerHost.self, forKey: .host) ?? .github
+        host = try container.decodeIfPresent(ForgeHost.self, forKey: .host) ?? .github
         label = try container.decode(String.self, forKey: .label)
         scope = try container.decode(String.self, forKey: .scope)
     }
@@ -61,7 +61,7 @@ struct RunnerJob: Identifiable, Hashable, Sendable {
 
     /// A job can need more than one followed label, so the label is part of its identity.
     var id: String { "\(host.rawValue)/\(label)/\(jobID)" }
-    let host: RunnerHost
+    let host: ForgeHost
     let jobID: Int
     /// The followed runner label (as set in Settings) this job asks for.
     let label: String

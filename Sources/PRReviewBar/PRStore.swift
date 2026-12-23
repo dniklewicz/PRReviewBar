@@ -122,20 +122,52 @@ final class PRStore {
         didSet {
             UserDefaults.standard.set(forgejoServer, forKey: "forgejoServer")
             runnersChanged()
+            forgejoPullRequestsChanged()
         }
     }
+
+    /// The user's login on the Forgejo server. Empty when only its runners are followed, not its pull requests.
+    var forgejoLogin: String = Demo.isEnabled ? "" : UserDefaults.standard.string(forKey: "forgejoLogin") ?? "" {
+        didSet {
+            UserDefaults.standard.set(forgejoLogin, forKey: "forgejoLogin")
+            forgejoPullRequestsChanged()
+        }
+    }
+
+    private var trimmedForgejoLogin: String { forgejoLogin.trimmingCharacters(in: .whitespaces) }
+    var usesForgejoPullRequests: Bool { usesForgejo && !trimmedForgejoLogin.isEmpty }
 
     var usesForgejo: Bool { !forgejoServer.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private(set) var forgejoToken = ""
+    /// False at launch until the token is read from the keychain.
+    @ObservationIgnored private var isForgejoTokenLoaded = false
 
     func setForgejoToken(_ token: String) {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard token != forgejoToken else { return }
         forgejoToken = token
+        isForgejoTokenLoaded = true
         let saved = ForgejoToken.save(token)
         runnersChanged()
+        forgejoPullRequestsChanged()
         if !saved { runnerErrorMessage = "Couldn't save the Forgejo token in the keychain" }
+    }
+
+    @ObservationIgnored private var pendingPullRequestRefresh: Task<Void, Never>?
+
+    /// Drops the pull requests of the previous settings and, once typing has paused, asks with the new ones.
+    private func forgejoPullRequestsChanged() {
+        guard !Demo.isEnabled else { return }
+        let hadPullRequests = queues.removeValue(forKey: .forgejo) != nil
+        publishQueues()
+        pendingPullRequestRefresh?.cancel()
+        guard usesForgejoPullRequests || hadPullRequests else { return }
+        pendingPullRequestRefresh = Task {
+            repeat { try? await Task.sleep(for: .seconds(1.5)) } while isLoadingPullRequests && !Task.isCancelled
+            guard !Task.isCancelled else { return }
+            await refreshPullRequests()
+        }
     }
 
     /// Runners with both a label and a scope, on a host that is set up.
@@ -286,6 +318,8 @@ final class PRStore {
             if usesForgejo, let token = await Task.detached(operation: { ForgejoToken.read() }).value {
                 forgejoToken = token
             }
+            isForgejoTokenLoaded = true
+            if usesForgejoPullRequests { forgejoPullRequestsChanged() }
             await pollRunnerForever()
         }
         Task { await refreshOnWake() }
@@ -302,17 +336,68 @@ final class PRStore {
         isLoadingPullRequests = true
         defer { isLoadingPullRequests = false }
 
+        let connection = [forgejoServer, forgejoToken, trimmedForgejoLogin]
+        // Side by side, and one host's failure leaves the other's pull requests alone.
+        async let fromGitHub = loadGitHubQueue()
+        async let fromForgejo = loadForgejoQueue()
+        let github = await fromGitHub
+        // Answers for settings that changed meanwhile are dropped; the change has a refresh of its own coming.
+        let forgejo = await fromForgejo.flatMap {
+            connection == [forgejoServer, forgejoToken, trimmedForgejoLogin] ? $0 : nil
+        }
+
+        var problems: [String] = []
+        for (host, loaded) in [(ForgeHost.github, github), (.forgejo, forgejo)] {
+            switch loaded {
+            case .success(let (queue, reviewRequestsURL)):
+                queues[host] = queue
+                Notifier.shared.handleRefresh(
+                    queue, from: host, reviewRequestsURL: reviewRequestsURL, notify: notificationsEnabled
+                )
+                lastUpdated = .now
+            case .failure(let error as URLError):
+                problems.append("\(host.name): \(error.localizedDescription)")
+            case .failure(let error):
+                problems.append(error.localizedDescription)
+            case nil:
+                break
+            }
+        }
+        errorMessage = problems.isEmpty ? nil : problems.joined(separator: "\n")
+        publishQueues()
+    }
+
+    /// The latest pull requests of each host, kept while a later refresh fails.
+    @ObservationIgnored private var queues: [ForgeHost: GitHub.Queue] = [:]
+
+    private func publishQueues() {
+        func merged(_ list: KeyPath<GitHub.Queue, [PullRequest]>) -> [PullRequest] {
+            queues.values.flatMap { $0[keyPath: list] }.sorted { $0.updatedAt > $1.updatedAt }
+        }
+        pullRequests = merged(\.reviewRequests)
+        answeredPullRequests = merged(\.answered)
+        myPullRequests = merged(\.mine)
+        viewer = queues[.github]?.viewer
+    }
+
+    private typealias LoadedQueue = Result<(GitHub.Queue, reviewRequestsURL: URL), Error>
+
+    private func loadGitHubQueue() async -> LoadedQueue? {
         do {
-            let queue = try await GitHub.fetchQueue()
-            pullRequests = queue.reviewRequests
-            answeredPullRequests = queue.answered
-            myPullRequests = queue.mine
-            viewer = queue.viewer
-            Notifier.shared.handleRefresh(queue, notify: notificationsEnabled)
-            errorMessage = nil
-            lastUpdated = .now
+            return .success((try await GitHub.fetchQueue(), GitHub.reviewRequestsURL))
         } catch {
-            errorMessage = error.localizedDescription
+            return .failure(error)
+        }
+    }
+
+    /// Nil when Forgejo pull requests aren't followed, or the token isn't read yet.
+    private func loadForgejoQueue() async -> LoadedQueue? {
+        guard usesForgejoPullRequests, isForgejoTokenLoaded else { return nil }
+        do {
+            let forgejo = try Forgejo(address: forgejoServer, token: forgejoToken)
+            return .success((try await forgejo.fetchQueue(login: trimmedForgejoLogin), forgejo.reviewRequestsURL))
+        } catch {
+            return .failure(error)
         }
     }
 
@@ -357,7 +442,7 @@ final class PRStore {
 
     /// The host's jobs, nil when it has no runners set or couldn't be asked, and what went wrong.
     private func loadRunnerJobs(
-        from host: RunnerHost, for configurations: [RunnerConfiguration]
+        from host: ForgeHost, for configurations: [RunnerConfiguration]
     ) async -> (jobs: [RunnerJob]?, problems: [String]) {
         let configurations = configurations.filter { $0.host == host }
         guard !configurations.isEmpty else { return (nil, []) }

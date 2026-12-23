@@ -40,7 +40,7 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         if store.usesForgejo || runner.host == .forgejo {
                             Picker("Host", selection: binding(for: runner.id, \.host, default: .github)) {
-                                ForEach([RunnerHost.github, .forgejo], id: \.self) { Text($0.name) }
+                                ForEach([ForgeHost.github, .forgejo], id: \.self) { Text($0.name) }
                             }
                             .frame(width: 100)
                         }
@@ -75,11 +75,12 @@ struct SettingsView: View {
                         get: { store.forgejoToken },
                         set: { store.setForgejoToken($0) }
                     ))
+                    TextField("Login", text: $store.forgejoLogin, prompt: Text("Only for pull requests"))
                 }
             } header: {
                 Text("Forgejo (optional)")
             } footer: {
-                Text("Set a server to follow its runners too: each runner above then gets a choice of GitHub or Forgejo. The token needs read access to repositories, nothing more, and is kept in your keychain.")
+                Text("Set a server to follow its runners too: each runner above then gets a choice of GitHub or Forgejo. With your login there, its pull requests join the review queue and your PRs. The token needs read access to repositories, and for pull requests also to issues. It is kept in your keychain.")
                     .settingsFootnote()
             }
 

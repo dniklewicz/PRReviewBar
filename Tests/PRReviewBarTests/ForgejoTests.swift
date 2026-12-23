@@ -8,6 +8,11 @@ private func forgejo(_ answers: [String: String]) throws -> Forgejo {
         let url = request.url!
         #expect(request.value(forHTTPHeaderField: "Authorization") == "token secret")
         let page = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page" }?.value
+        let relation = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { ["created", "reviewed", "review_requested"].contains($0.name) }?.name
+        if let relation, let body = answers[relation] {
+            return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         let path = url.path().replacingOccurrences(of: "/api/v1/", with: "") + (page.map { "?\($0)" } ?? "")
         let body = answers[path]
         let response = HTTPURLResponse(url: url, statusCode: body == nil ? 404 : 200, httpVersion: nil, headerFields: nil)!
@@ -73,6 +78,72 @@ private func forgejo(_ answers: [String: String]) throws -> Forgejo {
     #expect(jobs[0].since == ISO8601DateFormatter().date(from: "2026-12-23T10:20:00Z"))
     #expect(jobs[0].workflowName == "tests")
     #expect(jobs.allSatisfy { $0.host == .forgejo && $0.actor == "darek" })
+}
+
+/// Shaped like the answers of Forgejo 17.
+@Test func sortsPullRequestsIntoTheQueue() async throws {
+    func found(_ numbers: Int...) -> String {
+        "[" + numbers.map { #"{"number":\#($0),"repository":{"full_name":"apps/App"}}"# }.joined(separator: ",") + "]"
+    }
+    func pull(_ number: Int, by author: String, draft: Bool = false, mergeable: Bool = true) -> String {
+        """
+        {"title":"PR \(number)","html_url":"https://git.example.com/apps/App/pulls/\(number)","draft":\(draft),
+         "mergeable":\(mergeable),"updated_at":"2026-12-23T1\(number):00:00Z","user":{"login":"\(author)"},"comments":1,
+         "review_comments":2,"requested_reviewers":[{"login":"ola"}],"head":{"sha":"s\(number)"},
+         "base":{"ref":"main","repo":{"ssh_url":"ssh://git@git.example.com/apps/App.git"}}}
+        """
+    }
+    func comment(_ id: Int, _ line: Int, by author: String, resolved: Bool = false) -> String {
+        """
+        {"id":\(id),"path":"a.txt","position":\(line),"original_position":0,"user":{"login":"\(author)"},
+         "resolver":\(resolved ? #"{"login":"ola"}"# : "null")}
+        """
+    }
+    let pulls = "repos/apps/App/pulls"
+    let forgejo = try forgejo([
+        "created": found(1), "review_requested": found(3, 4), "reviewed": found(1, 2, 5),
+        "\(pulls)/1": pull(1, by: "darek", mergeable: false), "\(pulls)/2": pull(2, by: "ola"),
+        "\(pulls)/3": pull(3, by: "ola"), "\(pulls)/4": pull(4, by: "ola", draft: true, mergeable: false),
+        "\(pulls)/5": pull(5, by: "ola"),
+        "\(pulls)/1/reviews?1": """
+            [{"id":1,"state":"REQUEST_REVIEW","user":{"login":"ola"},"comments_count":0},
+             {"id":2,"state":"APPROVED","user":{"login":"ola"},"comments_count":1}]
+            """,
+        "\(pulls)/1/reviews/2/comments": "[\(comment(9, 1, by: "ola"))]",
+        "\(pulls)/2/reviews?1": #"[{"id":3,"state":"REQUEST_CHANGES","user":{"login":"darek"},"comments_count":4}]"#,
+        "\(pulls)/2/reviews/3/comments": """
+            [\(comment(12, 1, by: "ola")),\(comment(10, 1, by: "darek")),
+             \(comment(11, 2, by: "darek", resolved: true))]
+            """,
+        "\(pulls)/3/reviews?1": #"[{"id":4,"state":"REQUEST_REVIEW","user":{"login":"darek"}}]"#,
+        "\(pulls)/4/reviews?1": "[]",
+        "\(pulls)/5/reviews?1": #"[{"id":5,"state":"COMMENT","user":{"login":"darek"},"comments_count":1}]"#,
+        "\(pulls)/5/reviews/5/comments": "[\(comment(13, 1, by: "darek"))]",
+        "repos/apps/App/commits/s1/status": #"{"state":"failure"}"#,
+        "repos/apps/App/commits/s2/status": #"{"state":""}"#,
+        "repos/apps/App/commits/s3/status": #"{"state":"pending"}"#,
+        "repos/apps/App/commits/s4/status": #"{"state":"success"}"#,
+        "repos/apps/App/commits/s5/status": #"{"state":"success"}"#,
+    ])
+    let queue = try await forgejo.fetchQueue(login: "Darek")
+
+    // A draft doesn't ask for a review yet, and a thread without an answer (5) isn't answered.
+    #expect(queue.reviewRequests.map(\.number) == [3])
+    #expect(queue.reviewRequests[0].reviewDecision == .reviewRequired)
+    #expect(queue.answered.map(\.number) == [2])
+    #expect(queue.answered[0].myThreadsCount == 1)
+    #expect(queue.answered[0].checks == nil)
+
+    let mine = try #require(queue.mine.first)
+    #expect(queue.mine.count == 1)
+    #expect(mine.reviewDecision == .approved)
+    #expect(mine.approvers == ["ola"])
+    #expect(mine.checks == .failure)
+    #expect(mine.hasConflicts)
+    #expect(mine.threadsAwaitingReplyCount == 1)
+    #expect(mine.commentsCount == 3)
+    #expect(mine.host == .forgejo)
+    #expect(mine.checkoutHint?.contains("refs/pull/1/head") == true)
 }
 
 @Test func reportsWhatTheServerSaid() async throws {

@@ -175,30 +175,3 @@ enum Demo {
         )
     }
 }
-
-extension PullRequest {
-    /// For `Demo`; real PRs come from `init(node:viewer:)`.
-    fileprivate init(
-        number: Int, title: String, url: URL, isDraft: Bool, updatedAt: Date, repository: Repository, author: Author,
-        commentsCount: Int, myThreadsCount: Int, answeredThreadsCount: Int, threadsAwaitingReplyCount: Int,
-        reviewDecision: ReviewDecision?, checks: CheckState?, hasConflicts: Bool, approvers: [String],
-        changeRequesters: [String]
-    ) {
-        self.number = number
-        self.title = title
-        self.url = url
-        self.isDraft = isDraft
-        self.updatedAt = updatedAt
-        self.repository = repository
-        self.author = author
-        self.commentsCount = commentsCount
-        self.myThreadsCount = myThreadsCount
-        self.answeredThreadsCount = answeredThreadsCount
-        self.threadsAwaitingReplyCount = threadsAwaitingReplyCount
-        self.reviewDecision = reviewDecision
-        self.checks = checks
-        self.hasConflicts = hasConflicts
-        self.approvers = approvers
-        self.changeRequesters = changeRequesters
-    }
-}

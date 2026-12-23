@@ -57,7 +57,6 @@ struct PanelView: View {
 
     private static let width: CGFloat = 460
     private static let maxListHeight: CGFloat = 600
-    private static let reviewRequestsURL = URL(string: "https://github.com/pulls/review-requested")!
 
     var body: some View {
         VStack(spacing: 0) {
@@ -235,7 +234,7 @@ struct PanelView: View {
             }
 
             Button("Open on GitHub") {
-                NSWorkspace.shared.open(Self.reviewRequestsURL)
+                NSWorkspace.shared.open(GitHub.reviewRequestsURL)
             }
             .keyboardShortcut("o")
 

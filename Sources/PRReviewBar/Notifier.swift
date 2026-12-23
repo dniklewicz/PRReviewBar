@@ -39,35 +39,37 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Compares against the PRs seen on the previous refresh (persisted across launches).
-    /// The very first run only records the current state, so existing PRs don't trigger a flood.
-    func handleRefresh(_ queue: GitHub.Queue, notify: Bool) {
-        let newRequests = newlySeen(queue.reviewRequests, key: Self.seenKey, notify: notify)
+    /// The very first run only records the current state, so existing PRs don't trigger a flood. Each host has its own
+    /// record, so that neither turning one on nor its failure makes PRs look new.
+    func handleRefresh(_ queue: GitHub.Queue, from host: ForgeHost, reviewRequestsURL: URL, notify: Bool) {
+        let suffix = host == .github ? "" : ".\(host.rawValue)"
+        let newRequests = newlySeen(queue.reviewRequests, key: Self.seenKey + suffix, notify: notify)
             .filter { !isIgnored($0) }
             .sorted { isPriority($0) && !isPriority($1) }
         if newRequests.count > Self.maxIndividualNotifications {
-            postSummary(of: newRequests)
+            postSummary(of: newRequests, url: reviewRequestsURL)
         } else {
             newRequests.forEach { post($0, heading: "Review requested") }
         }
 
         // A PR leaves this list when the user replies and comes back on the next answer, so it notifies again.
-        newlySeen(queue.answered, key: Self.answeredKey, notify: notify)
+        newlySeen(queue.answered, key: Self.answeredKey + suffix, notify: notify)
             .forEach { post($0, heading: "Your comments answered") }
 
-        notifyAboutOwn(queue.mine, notify: notify)
+        notifyAboutOwn(queue.mine, key: Self.ownStatesKey + suffix, notify: notify)
     }
 
     /// Approvals, change requests, failed checks and new threads to answer on the user's own PRs.
     /// A PR seen for the first time only records its state.
-    private func notifyAboutOwn(_ pullRequests: [PullRequest], notify: Bool) {
+    private func notifyAboutOwn(_ pullRequests: [PullRequest], key: String, notify: Bool) {
         let defaults = UserDefaults.standard
-        let previous = defaults.data(forKey: Self.ownStatesKey)
+        let previous = defaults.data(forKey: key)
             .flatMap { try? JSONDecoder().decode([String: OwnState].self, from: $0) }
         let current = Dictionary(
             pullRequests.map { ($0.url.absoluteString, OwnState($0)) },
             uniquingKeysWith: { first, _ in first }
         )
-        defer { defaults.set(try? JSONEncoder().encode(current), forKey: Self.ownStatesKey) }
+        defer { defaults.set(try? JSONEncoder().encode(current), forKey: key) }
 
         guard notify, let previous else { return }
 
@@ -126,12 +128,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: "\(heading) \(pr.url.absoluteString)", content: content, trigger: nil))
     }
 
-    private func postSummary(of prs: [PullRequest]) {
+    private func postSummary(of prs: [PullRequest], url: URL) {
         let content = UNMutableNotificationContent()
         content.title = "\(prs.count) new review requests"
         content.body = prs.prefix(4).map { "\($0.repository.name) #\($0.number): \($0.title)" }.joined(separator: "\n")
         content.sound = .default
-        content.userInfo = [Self.urlKey: "https://github.com/pulls/review-requested"]
+        content.userInfo = [Self.urlKey: url.absoluteString]
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 

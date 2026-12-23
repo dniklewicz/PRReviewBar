@@ -88,7 +88,7 @@ Open the panel, click the gear icon and choose **Settings…** (⌘,).
 | Projects folder | Where your clones live. `<folder>/<repository name>` becomes the Claude session's working directory when it exists. | `~` |
 | Review prompt | First prompt of a review session. `{url}` is replaced with the PR URL. | `/code-review {url}` |
 | Self-hosted runners | A list of runners to follow, each a **label** (as `runs-on` names it) and a **scope**: an organization or user account, or a single repository as `owner/repo`. Leave the list empty to hide the tab. | none |
-| Forgejo server, access token | Optional: a Forgejo server whose runners can be followed too. Each runner in the list then gets a choice of GitHub or Forgejo. | none |
+| Forgejo server, access token, login | Optional: a Forgejo server to follow besides GitHub. See [Forgejo](#forgejo). | none |
 
 The runner queues are assembled from the active workflow runs of the repositories whose workflows mention
 each label, because listing runners and their jobs needs admin rights. For an organization or user scope
@@ -96,16 +96,21 @@ those repositories are found by reading the workflow files on the default branch
 repositories you can see, archived ones aside, and cached for six hours; a repository scope is used as is. With one runner the tab is named after its label; with several it is called **Runners** and has a
 section per runner.
 
-### Forgejo runners
+### Forgejo
 
-Only the runner queues work with Forgejo; the review queue and your PRs come from GitHub. Without a server set, the
-app never contacts Forgejo and nothing else changes.
+The app can follow one Forgejo server besides GitHub: its runners, its pull requests, or both. Without a server set, it
+never contacts Forgejo and nothing else changes.
 
-1. On the server, create an access token with **read** access to **repository** and nothing else (Settings →
-   Applications).
+1. On the server, create an access token (Settings → Applications) with **read** access to **repository**, and for pull
+   requests also to **issue**. It needs nothing else.
 2. In PRReviewBar's settings, enter the server's `https://` address and the token.
-3. Add a runner, choose **Forgejo**, and give its label and scope. For an owner scope the app looks at every repository
-   of the owner that has Actions turned on.
+3. For pull requests, enter your login on that server. They join the GitHub ones in **To review** and **My PRs**, with
+   the same notifications. Leave the login empty to follow only runners.
+4. For runners, add one, choose **Forgejo**, and give its label and scope. For an owner scope the app looks at every
+   repository of the owner that has Actions turned on.
+
+`gh` can't read Forgejo, so a Claude session for such a PR is also told how to get its commits with `git fetch`.
+Starred authors and ignored repositories apply to both hosts.
 
 The token is kept in your login keychain. Because the app is ad-hoc signed, macOS may ask after an update whether
 PRReviewBar may read it. If the server is on your own network, macOS also asks once for access to the local network.
